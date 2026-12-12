@@ -95,106 +95,84 @@ flowchart LR
 
 ### 2. The daily loop
 
-What a shop sees every day, from the first bill to an approved order.
-
 ```mermaid
-flowchart TD
-    A["Owner snaps a bill,<br/>khata page or shelf"] --> B["Gemini reads the photo"]
-    B --> C["Matcher links lines<br/>to catalog and shop aliases"]
-    C --> D{"Confident<br/>match?"}
-    D -- "No" --> E["Owner confirms the line<br/>(shop learns the alias)"]
-    D -- "Yes" --> F
-    E --> F["Stock, expiry dates<br/>and credit saved"]
-    F --> G["Forecast velocity<br/>and expiry risk"]
-    G --> H["07:00 IST cron or<br/>owner taps Draft"]
-    H --> I["Reorder plan<br/>within budget"]
-    I --> J["Draft orders<br/>per distributor"]
-    J --> K["Brief sent on<br/>Telegram or WhatsApp"]
-    K --> L{"Owner approves?"}
-    L -- "YES / HAAN / Approve" --> M["Budget re-checked<br/>and order approved"]
-    L -- "NO" --> N["Drafts dropped"]
-    M --> O["Owner gives the order<br/>to the salesman"]
+flowchart LR
+    A(["Snap a bill"]) --> B["AI reads it"]
+    B --> C["Confirm<br/>unsure lines"]
+    C --> D["Draft orders"]
+    D --> E(["Owner<br/>approves"])
+    class B ai
+    class A,E key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+Drafts come from the 07:00 IST brief or a tap on **Draft**. **Black** steps use AI, here and below.
 
 ### 3. Guardrails: how an order is approved
 
-The only path to a committed order. There is no LLM step and no agent tool in it.
-
 ```mermaid
-flowchart TD
-    S["Draft created by<br/>agent, cron or owner"] --> P["Status: pending_approval"]
-    P --> Q{"Who is asking<br/>to approve?"}
-    Q -- "Agent or cron" --> X["Refused:<br/>no such tool or permission"]
-    Q -- "Unlinked sender" --> X2["Asked to link their number<br/>in Settings"]
-    Q -- "Verified owner" --> L["Take the per-shop lock"]
-    L --> B1{"Total within<br/>usable budget?"}
-    B1 -- "No" --> E["Rejected:<br/>over budget"]
-    B1 -- "Yes" --> W["Save status: approved<br/>(only if still pending)"]
-    W --> B2{"Budget still OK after<br/>saving? Catches a<br/>concurrent approval"}
-    B2 -- "No" --> U["Undo to pending,<br/>tell the owner"]
-    B2 -- "Yes" --> D["Approved"]
-
-    subgraph Budget["usable budget"]
-        direction LR
-        R1["weekly cash budget"] --- R2["minus khata reserve<br/>20% of credit, max 40% of budget"] --- R3["minus orders approved<br/>in the last 7 days"]
-    end
-    B1 -.-> Budget
+flowchart LR
+    D(["Draft"]) --> O{"Owner<br/>approves?"}
+    O -->|No| X["Dropped"]
+    O -->|Yes| B{"Within<br/>budget?"}
+    B -->|No| S["Stays a draft"]
+    B -->|Yes| A(["Approved"])
+    class A key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+**Usable budget** = weekly cash budget − khata reserve − orders approved in the last 7 days. The check runs inside a per-shop lock and again after saving. No LLM or agent tool is involved.
 
 ### 4. Reorder planning
 
 ```mermaid
-flowchart TD
-    I["Stock snapshot<br/>from buildSnapshot"] --> F["Forecast sales velocity<br/>no POS needed"]
-    F --> Z["De-seasonalize with<br/>festival calendar"]
-    Z --> H["Hold back items with<br/>stock at risk of expiry"]
-    H --> P1["Pass 1: cover every item<br/>until its next delivery"]
-    P1 --> P2["Pass 2: top up by priority<br/>urgency, festival uplift,<br/>margin, past stock-outs"]
-    P2 --> C["Cap perishables at what<br/>sells before expiry"]
-    C --> BU{"Within usable budget?"}
-    BU -- "Over" --> T["Trim lowest priority lines"]
-    T --> BU
-    BU -- "Within" --> G["Group by distributor<br/>into draft orders"]
+flowchart LR
+    A["Forecast<br/>demand"] --> B["Skip stock that<br/>will expire"]
+    B --> C["Cover till<br/>next delivery"]
+    C --> D["Top up by<br/>priority"]
+    D --> E(["Drafts per<br/>distributor"])
+    class E key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+Spending stops at the usable budget, and whatever doesn't fit is deferred. Perishables are capped at what sells before expiry, and festivals raise the forecast.
 
 ### 5. Message routing (WhatsApp and Telegram)
 
-[lib/inbound.ts](lib/inbound.ts) is the one handler both channels share. The order matters: money-moving paths are checked first and are deterministic.
-
 ```mermaid
-flowchart TD
-    M["Incoming message"] --> SET{"AGREE or<br/>VOICE ON/OFF?"}
-    SET -- "Yes" --> SR["Update setting<br/>(owner only)"]
-    SET -- "No" --> CMD{"Typed or button command?<br/>ACCEPT 7631, BOOK 7631 AUTO 268,<br/>MENU..."}
-    CMD -- "Yes" --> RC["runCommand<br/>deterministic, linked owner only"]
-    CMD -- "No" --> YN{"Exactly YES or NO<br/>typed, not voice?"}
-    YN -- "Yes, with pending drafts" --> OWN{"Verified owner?"}
-    OWN -- "Yes" --> DEC["decideOrder for each draft"]
-    OWN -- "No" --> LINK["Ask to link number"]
-    YN -- "No" --> RL{"Rate limit<br/>ok?"}
-    RL -- "No" --> SLOW["Ask to wait a minute"]
-    RL -- "Yes" --> MEDIA{"Attachment?"}
-    MEDIA -- "Photo" --> ING["Ingest bill, khata<br/>or shelf (owner only)"]
-    MEDIA -- "Voice note" --> TR["Transcribe, then the agent<br/>answers the words.<br/>Never treated as YES/NO"]
-    MEDIA -- "None" --> AG["Agent<br/>read-only if sender unlinked"]
-    TR --> AG
-    AG --> OUT["Reply with text<br/>and tap-able buttons"]
+flowchart LR
+    M(["Message"]) --> R{"Type?"}
+    R -->|Command or button| C["Run command"]
+    R -->|YES / NO| A["Approve or drop"]
+    R -->|Photo| P["Read and save"]
+    R -->|Voice or text| G["AI agent"]
+    class P,G ai
+    class C,A key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+[lib/inbound.ts](lib/inbound.ts) checks commands and approvals first, as plain code (**yellow**). Changing anything needs the linked owner, and a voice note can never approve an order.
 
 ### 6. The agent loop
 
 ```mermaid
-flowchart TD
-    U["Owner message"] --> S["System prompt<br/>(language, behaviour rules)"]
-    S --> G["Gemini with<br/>function declarations"]
-    G --> Q{"Tool call?"}
-    Q -- "Yes" --> T["runTool: read inventory,<br/>forecast, plan, create draft,<br/>record stock or credit,<br/>market, directions, quote"]
-    T --> V["Server validates input<br/>and prices from catalog,<br/>never from the model"]
-    V --> G
-    Q -- "No" --> R["Final reply<br/>in owner's language"]
-    G -.->|"limits"| L["max 6 steps, no new step<br/>after 40s, hard stop at 52s,<br/>fallback across Gemini models"]
-    R --> AU[("agent_runs<br/>audit log")]
+flowchart LR
+    M(["Message"]) --> G["Gemini"]
+    G --> Q{"Needs a<br/>tool?"}
+    Q -->|Yes| T["Run tool"]
+    T --> G
+    Q -->|No| R(["Reply"])
+    class G ai
+    class R key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+15 tools, up to 6 steps, a 52s hard stop, and fallback across Gemini models. Prices never come from the model, and every run is logged to `agent_runs`.
 
 ### 7. Neighbour market and vehicle booking
 
@@ -224,12 +202,15 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A["Shop starts a joint proposal<br/>for items near a bulk slab"] --> B["Nearby shops get an alert<br/>with a suggested quantity"]
-    B --> C["Each shop pledges<br/>its own quantity"]
-    C --> D{"Slab reached<br/>within 48 hours?"}
-    D -- "Yes" --> E["Proposer closes it and<br/>orders in bulk<br/>(still owner-approved)"]
-    D -- "No" --> F["Proposal expires"]
+    A["Start from<br/>drafts"] --> B["Alert<br/>neighbours"]
+    B --> C["Each adds<br/>a quantity"]
+    C --> D(["Order at<br/>bulk rate"])
+    class D key
+    classDef ai fill:#111,stroke:#111,color:#fff
+    classDef key fill:#e4ff00,stroke:#111,color:#111
 ```
+
+A proposal stays open for 48 hours. Nothing is ordered or paid for by this step itself.
 
 ---
 
