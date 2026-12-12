@@ -31,11 +31,11 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-market/types/**/*.ts",
     ".next-reviewcheck/types/**/*.ts",
     ".next-test/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-market/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
