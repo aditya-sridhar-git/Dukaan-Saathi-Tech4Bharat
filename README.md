@@ -95,100 +95,106 @@ flowchart LR
 
 ### 2. The daily loop
 
-From a photo of a bill to an approved order.
+What a shop sees every day, from the first bill to an approved order.
 
 ```mermaid
-sequenceDiagram
-    actor Owner
-    participant App as Dukaan Saathi
-    participant AI as Gemini
-
-    Owner->>App: Photo of bill, khata or shelf
-    App->>AI: Read the image
-    AI-->>App: Line items
-    App->>Owner: Confirm unsure lines
-    Note over App: Forecast, expiry risk, reorder plan
-    App->>Owner: 07:00 brief with draft orders
-    Owner->>App: YES / HAAN
-    App-->>Owner: Final order for the salesman
+flowchart TD
+    A["Owner snaps a bill,<br/>khata page or shelf"] --> B["Gemini reads the photo"]
+    B --> C["Matcher links lines<br/>to catalog and shop aliases"]
+    C --> D{"Confident<br/>match?"}
+    D -- "No" --> E["Owner confirms the line<br/>(shop learns the alias)"]
+    D -- "Yes" --> F
+    E --> F["Stock, expiry dates<br/>and credit saved"]
+    F --> G["Forecast velocity<br/>and expiry risk"]
+    G --> H["07:00 IST cron or<br/>owner taps Draft"]
+    H --> I["Reorder plan<br/>within budget"]
+    I --> J["Draft orders<br/>per distributor"]
+    J --> K["Brief sent on<br/>Telegram or WhatsApp"]
+    K --> L{"Owner approves?"}
+    L -- "YES / HAAN / Approve" --> M["Budget re-checked<br/>and order approved"]
+    L -- "NO" --> N["Drafts dropped"]
+    M --> O["Owner gives the order<br/>to the salesman"]
 ```
 
 ### 3. Guardrails: how an order is approved
 
-The only path to a committed order. No LLM is involved.
+The only path to a committed order. There is no LLM step and no agent tool in it.
 
 ```mermaid
-sequenceDiagram
-    actor Owner
-    participant App as Dukaan Saathi
-    participant Guard as Guardrails
+flowchart TD
+    S["Draft created by<br/>agent, cron or owner"] --> P["Status: pending_approval"]
+    P --> Q{"Who is asking<br/>to approve?"}
+    Q -- "Agent or cron" --> X["Refused:<br/>no such tool or permission"]
+    Q -- "Unlinked sender" --> X2["Asked to link their number<br/>in Settings"]
+    Q -- "Verified owner" --> L["Take the per-shop lock"]
+    L --> B1{"Total within<br/>usable budget?"}
+    B1 -- "No" --> E["Rejected:<br/>over budget"]
+    B1 -- "Yes" --> W["Save status: approved<br/>(only if still pending)"]
+    W --> B2{"Budget still OK after<br/>saving? Catches a<br/>concurrent approval"}
+    B2 -- "No" --> U["Undo to pending,<br/>tell the owner"]
+    B2 -- "Yes" --> D["Approved"]
 
-    App->>Owner: Draft waiting for approval
-    Owner->>App: Approve
-    App->>Guard: Lock the shop, check budget
-    alt Within budget
-        Guard->>Guard: Save, then check again
-        Guard-->>Owner: Approved
-    else Over budget
-        Guard-->>Owner: Stays a draft, with the reason
+    subgraph Budget["usable budget"]
+        direction LR
+        R1["weekly cash budget"] --- R2["minus khata reserve<br/>20% of credit, max 40% of budget"] --- R3["minus orders approved<br/>in the last 7 days"]
     end
+    B1 -.-> Budget
 ```
-
-**Usable budget** = weekly cash budget − khata reserve − orders approved in the last 7 days. On WhatsApp and Telegram, only the owner's linked number can approve.
 
 ### 4. Reorder planning
 
 ```mermaid
-flowchart LR
-    A["Forecast<br/>demand"] --> B["Ignore stock that<br/>will expire unsold"]
-    B --> C["Pass 1<br/>cover till next delivery"]
-    C --> D["Pass 2<br/>top up by priority"]
-    D --> E(["Draft per<br/>distributor"])
+flowchart TD
+    I["Stock snapshot<br/>from buildSnapshot"] --> F["Forecast sales velocity<br/>no POS needed"]
+    F --> Z["De-seasonalize with<br/>festival calendar"]
+    Z --> H["Hold back items with<br/>stock at risk of expiry"]
+    H --> P1["Pass 1: cover every item<br/>until its next delivery"]
+    P1 --> P2["Pass 2: top up by priority<br/>urgency, festival uplift,<br/>margin, past stock-outs"]
+    P2 --> C["Cap perishables at what<br/>sells before expiry"]
+    C --> BU{"Within usable budget?"}
+    BU -- "Over" --> T["Trim lowest priority lines"]
+    T --> BU
+    BU -- "Within" --> G["Group by distributor<br/>into draft orders"]
 ```
-
-Both passes stop at the usable budget, and whatever doesn't fit is deferred. Perishables are capped at what sells before expiry, and festivals raise the forecast.
 
 ### 5. Message routing (WhatsApp and Telegram)
 
+[lib/inbound.ts](lib/inbound.ts) is the one handler both channels share. The order matters: money-moving paths are checked first and are deterministic.
+
 ```mermaid
-flowchart LR
-    M(["Message"]) --> R{"What is it?"}
-    R -->|Button or command| C["Run command"]
-    R -->|YES / NO| A["Approve or<br/>drop drafts"]
-    R -->|Photo| P["Read and save"]
-    R -->|Voice note| V["Transcribe"]
-    R -->|Anything else| G["AI agent"]
-    V --> G
-
-    classDef code fill:#e4ff00,stroke:#111,color:#111
-    classDef ai fill:#111,stroke:#111,color:#fff
-    class C,A code
-    class P,V,G ai
+flowchart TD
+    M["Incoming message"] --> SET{"AGREE or<br/>VOICE ON/OFF?"}
+    SET -- "Yes" --> SR["Update setting<br/>(owner only)"]
+    SET -- "No" --> CMD{"Typed or button command?<br/>ACCEPT 7631, BOOK 7631 AUTO 268,<br/>MENU..."}
+    CMD -- "Yes" --> RC["runCommand<br/>deterministic, linked owner only"]
+    CMD -- "No" --> YN{"Exactly YES or NO<br/>typed, not voice?"}
+    YN -- "Yes, with pending drafts" --> OWN{"Verified owner?"}
+    OWN -- "Yes" --> DEC["decideOrder for each draft"]
+    OWN -- "No" --> LINK["Ask to link number"]
+    YN -- "No" --> RL{"Rate limit<br/>ok?"}
+    RL -- "No" --> SLOW["Ask to wait a minute"]
+    RL -- "Yes" --> MEDIA{"Attachment?"}
+    MEDIA -- "Photo" --> ING["Ingest bill, khata<br/>or shelf (owner only)"]
+    MEDIA -- "Voice note" --> TR["Transcribe, then the agent<br/>answers the words.<br/>Never treated as YES/NO"]
+    MEDIA -- "None" --> AG["Agent<br/>read-only if sender unlinked"]
+    TR --> AG
+    AG --> OUT["Reply with text<br/>and tap-able buttons"]
 ```
-
-**Yellow** is deterministic code; **black** uses AI. [lib/inbound.ts](lib/inbound.ts) checks commands and approvals first. Changing anything needs the linked owner, and a voice note can never approve an order.
 
 ### 6. The agent loop
 
 ```mermaid
-sequenceDiagram
-    actor Owner
-    participant Agent
-    participant AI as Gemini
-    participant Tools
-
-    Owner->>Agent: Question or update
-    loop Up to 6 steps
-        Agent->>AI: Conversation and 15 tools
-        AI-->>Agent: Tool call
-        Agent->>Tools: Validate and run
-        Tools-->>Agent: Result
-    end
-    AI-->>Agent: Final answer
-    Agent-->>Owner: Reply in their language
+flowchart TD
+    U["Owner message"] --> S["System prompt<br/>(language, behaviour rules)"]
+    S --> G["Gemini with<br/>function declarations"]
+    G --> Q{"Tool call?"}
+    Q -- "Yes" --> T["runTool: read inventory,<br/>forecast, plan, create draft,<br/>record stock or credit,<br/>market, directions, quote"]
+    T --> V["Server validates input<br/>and prices from catalog,<br/>never from the model"]
+    V --> G
+    Q -- "No" --> R["Final reply<br/>in owner's language"]
+    G -.->|"limits"| L["max 6 steps, no new step<br/>after 40s, hard stop at 52s,<br/>fallback across Gemini models"]
+    R --> AU[("agent_runs<br/>audit log")]
 ```
-
-No new step starts after 40s, the hard stop is at 52s, and overloaded models fall back to another Gemini model. Prices come from the catalog and past bills, never the model. Every run is logged to `agent_runs`.
 
 ### 7. Neighbour market and vehicle booking
 
@@ -218,12 +224,12 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A["Start from<br/>draft orders"] --> B["Neighbours<br/>get an alert"]
-    B --> C["Each adds<br/>a quantity"]
-    C --> D(["Starter orders<br/>at the bulk rate"])
+    A["Shop starts a joint proposal<br/>for items near a bulk slab"] --> B["Nearby shops get an alert<br/>with a suggested quantity"]
+    B --> C["Each shop pledges<br/>its own quantity"]
+    C --> D{"Slab reached<br/>within 48 hours?"}
+    D -- "Yes" --> E["Proposer closes it and<br/>orders in bulk<br/>(still owner-approved)"]
+    D -- "No" --> F["Proposal expires"]
 ```
-
-A proposal stays open for 48 hours. Nothing is ordered or paid for by this step itself.
 
 ---
 
