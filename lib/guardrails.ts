@@ -1,4 +1,5 @@
 import type { Actor, CreditEntry, Order, OrderItem, OrderStatus, Shop, Sku } from "./types";
+import { customerKey } from "./khata";
 import { DAY_MS } from "./util";
 
 // Hard boundaries from the problem statement, enforced in code, never by prompt:
@@ -23,9 +24,13 @@ export interface BudgetView {
   available: number; // usable − committed
 }
 
+/** Sum of positive per-customer balances. Names match ignoring case and spacing. */
 export function creditOutstanding(entries: CreditEntry[]): number {
   const byCustomer = new Map<string, number>();
-  for (const e of entries) byCustomer.set(e.customer, (byCustomer.get(e.customer) ?? 0) + e.amount);
+  for (const e of entries) {
+    const k = customerKey(e.customer);
+    byCustomer.set(k, (byCustomer.get(k) ?? 0) + e.amount);
+  }
   let total = 0;
   for (const v of byCustomer.values()) if (v > 0) total += v;
   return Math.round(total);

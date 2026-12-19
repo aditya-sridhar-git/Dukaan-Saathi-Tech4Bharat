@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
 import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
 import { CountUp } from "@/components/count-up";
@@ -139,6 +139,17 @@ export default async function Dashboard() {
       {/* Budget */}
       <Card delay={140}>
         <BudgetMeter budget={snap.budget} pending={pendingTotal} lang={L} />
+        <Link href="/khata" className="well mt-3 flex items-center gap-3 rounded-md px-3 py-2.5 transition-colors hover:bg-brand-soft">
+          <BookOpen className="h-4 w-4 shrink-0 text-ink-2" />
+          <span className="min-w-0 flex-1 truncate text-sm">
+            <span className="font-semibold">{t("kh_dashCard", L)}</span>
+            <span className="text-ink-2">
+              {" · "}
+              {snap.budget.credit_outstanding > 0 ? t("kh_dashSub", L, { x: inr(snap.budget.credit_outstanding) }) : t("kh_dashEmpty", L)}
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" />
+        </Link>
       </Card>
 
       {/* Running out */}

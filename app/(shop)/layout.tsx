@@ -1,4 +1,4 @@
-import { Handshake, Settings } from "lucide-react";
+import { BookOpen, Handshake, Settings } from "lucide-react";
 import Link from "next/link";
 import { BottomNav } from "@/components/nav";
 import { getStore } from "@/lib/db";
@@ -43,9 +43,17 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
             )}
           </Link>
           <Link
+            href="/khata"
+            aria-label={t("kh_title", L)}
+            className="paper mono inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md pl-2.5 pr-3 text-[11px] font-bold text-ink transition-[color,transform,background-color] hover:bg-brand"
+          >
+            <BookOpen className="h-[18px] w-[18px]" />
+            <span className="hidden min-[480px]:inline">{t("kh_title", L)}</span>
+          </Link>
+          <Link
             href="/settings"
             aria-label={t("settings", L)}
-            className={`paper grid h-9 w-9 place-items-center rounded-md text-ink transition-[color,transform,background-color] hover:bg-brand`}
+            className={`paper grid h-9 w-9 shrink-0 place-items-center rounded-md text-ink transition-[color,transform,background-color] hover:bg-brand`}
           >
             <Settings className="h-[18px] w-[18px]" />
           </Link>
