@@ -2,6 +2,7 @@ import { CATALOG } from "@/data/catalog";
 import { knownSkus, masterSku } from "./catalog";
 import type { Store } from "./db/store";
 import { GuardrailError } from "./guardrails";
+import { canonicalCustomer, cleanCustomerName, customerKey, knownCustomers } from "./khata";
 import { normalizeName, similarity, SkuMatcher, type MatchResult } from "./sku-match";
 import type { Batch, Bill, Category, CreditEntry, Distributor, Sku, StockEvent, StockEventType } from "./types";
 import { addDays, istDate, round, uid } from "./util";
@@ -254,16 +255,22 @@ export async function recordCredit(
   source: CreditEntry["source"],
   now = new Date(),
 ): Promise<number> {
-  const rows: CreditEntry[] = entries
-    .filter((e) => e.customer && Number.isFinite(Number(e.amount)) && Number(e.amount) > 0)
-    .map((e) => ({
+  const valid = entries.filter((e) => typeof e.customer === "string" && cleanCustomerName(e.customer) && Number.isFinite(Number(e.amount)) && Math.round(Number(e.amount)) > 0);
+  if (!valid.length) return 0;
+  // "ramesh" and "Ramesh" are one customer: reuse the spelling already in the khata.
+  const known = knownCustomers(await store.listCredit(shopId));
+  const rows: CreditEntry[] = valid.map((e) => {
+    const customer = canonicalCustomer(e.customer, known);
+    if (!known.has(customerKey(customer))) known.set(customerKey(customer), customer);
+    return {
       id: uid("cr"),
       shop_id: shopId,
-      customer: e.customer.slice(0, 60),
+      customer,
       amount: Math.round(Number(e.amount)) * (e.kind === "repaid" ? -1 : 1),
       ts: e.date && /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? new Date(e.date + "T12:00:00+05:30").toISOString() : now.toISOString(),
       source,
-    }));
+    };
+  });
   await store.addCredit(rows);
   return rows.length;
 }
