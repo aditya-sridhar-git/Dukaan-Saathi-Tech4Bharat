@@ -4,11 +4,12 @@ import type { Store } from "../db/store";
 import { forecastDemand } from "../forecast";
 import { GuardrailError } from "../guardrails";
 import { recordCredit, recordStockEvents } from "../ingest";
+import { customerKey, findCustomers, khataBalances, type KhataCustomer } from "../khata";
 import { loadMarket } from "../marketplace";
 import { createDraftOrders } from "../orders";
 import { buildSnapshot, type ShopSnapshot } from "../snapshot";
 import type { AgentRun } from "../types";
-import { inr, round } from "../util";
+import { inr, istDate, round } from "../util";
 import { parseCommand, runCommand } from "../wa-commands";
 import { itemCode, shortCode, type WaRow } from "../wa-reply";
 
@@ -116,6 +117,18 @@ export const TOOL_DECLARATIONS = [
         },
       },
       required: ["updates"],
+    },
+  },
+  {
+    name: "get_khata",
+    description:
+      "Read the khata (customer credit book). With a customer name: that customer's balance and recent entries (name match ignores case; partial names list the candidates). Without: total outstanding and the customers who owe the most.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        customer: { type: "string", description: "Customer name as the owner said it. Omit for the whole khata." },
+        include_settled: { type: "boolean", description: "Also list customers who owe nothing. Default false." },
+      },
     },
   },
   {
@@ -325,8 +338,52 @@ const handlers: Record<string, Handler> = {
     const entries = Array.isArray(a.entries) ? (a.entries as { customer: string; amount: number; kind: "given" | "repaid" }[]) : [];
     const n = await recordCredit(ctx.store, ctx.shopId, entries, ctx.channel === "whatsapp" ? "whatsapp" : "web", ctx.now);
     invalidate(ctx);
-    const s = await snapshot(ctx);
-    return { recorded: n, credit_outstanding: s.budget.credit_outstanding, budget_reserve_now: s.budget.credit_reserve };
+    const [s, credit] = await Promise.all([snapshot(ctx), ctx.store.listCredit(ctx.shopId)]);
+    const balances = khataBalances(credit);
+    const touched = [...new Set(entries.map((e) => customerKey(String(e.customer ?? ""))))];
+    return {
+      recorded: n,
+      customer_balances_now: balances.filter((c) => touched.includes(c.key)).map((c) => ({ customer: c.customer, owes: c.balance })),
+      credit_outstanding: s.budget.credit_outstanding,
+      budget_reserve_now: s.budget.credit_reserve,
+    };
+  },
+
+  async get_khata(a, ctx) {
+    const credit = await ctx.store.listCredit(ctx.shopId);
+    const balances = khataBalances(credit);
+    const owing = balances.filter((c) => c.balance > 0);
+    const outstanding = owing.reduce((x, c) => x + c.balance, 0);
+    const row = (c: KhataCustomer) => ({ customer: c.customer, owes: c.balance, last_entry: istDate(c.last_ts) });
+    const name = typeof a.customer === "string" ? a.customer.trim() : "";
+    if (name) {
+      const found = findCustomers(balances, name);
+      if (found.length === 0) return { customer: name, found: false, message: "No khata entries for this name.", known_customers: balances.slice(0, 15).map((c) => c.customer) };
+      if (found.length > 1) return { customer: name, found: false, message: "Several customers match. Ask which one.", candidates: found.slice(0, 8).map(row) };
+      const c = found[0];
+      const history = credit
+        .filter((e) => customerKey(e.customer) === c.key)
+        .sort((x, y) => y.ts.localeCompare(x.ts))
+        .slice(0, 10)
+        .map((e) => ({ date: istDate(e.ts), kind: e.amount >= 0 ? "udhaar given" : "repaid", amount: Math.abs(e.amount) }));
+      return {
+        customer: c.customer,
+        found: true,
+        owes: c.balance,
+        meaning: c.balance > 0 ? "customer owes the shop" : c.balance < 0 ? "customer has paid in advance" : "settled",
+        total_given: c.given,
+        total_repaid: c.repaid,
+        recent_entries: history,
+      };
+    }
+    const list = a.include_settled === true ? balances : owing;
+    return {
+      total_outstanding: outstanding,
+      customers_owing: owing.length,
+      customers: list.slice(0, 20).map(row),
+      more_not_shown: Math.max(0, list.length - 20),
+      note: "The full list with history is on the app's Khata screen.",
+    };
   },
 
   async find_joint_orders(_a, ctx) {
