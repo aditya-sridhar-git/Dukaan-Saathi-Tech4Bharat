@@ -1,14 +1,16 @@
-import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
+import { ArrowRight, BookOpen, PackageCheck, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
 import { locale } from "@/lib/lang";
 import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
 import { CountUp } from "@/components/count-up";
 import { GettingStarted } from "@/components/getting-started";
-import { Card, BudgetMeter, Empty, SectionTitle } from "@/components/ui";
+import { Card, BudgetMeter, Empty, SalesMeter, SectionTitle } from "@/components/ui";
 import { briefMarket, composeBrief } from "@/lib/brief";
 import { getStore } from "@/lib/db";
 import { t, tn } from "@/lib/i18n";
 import { loadMarket, type MarketView } from "@/lib/marketplace";
+import { awaitingReceipt } from "@/lib/orders";
+import { loadWeeklySales } from "@/lib/sales";
 import { requireShop } from "@/lib/session";
 import { buildSnapshot } from "@/lib/snapshot";
 import type { Lang } from "@/lib/types";
@@ -34,10 +36,12 @@ export default async function Dashboard() {
   if (snap.is_empty) return <GettingStarted shop={shop} />;
   const L = shop.language;
   const m = snap.metrics;
+  const sales = await loadWeeklySales(store, shop.id, snap.skuMap, snap.now);
   const fest = snap.festivals.find((f) => f.days_away <= 14);
   const short = snap.inventory
     .filter((r) => r.status === "out" || r.status === "low")
     .sort((a, b) => b.stats.velocity * b.unit_cost - a.stats.velocity * a.unit_cost);
+  const toReceive = awaitingReceipt(snap.orders, snap.now);
   const pendingTotal = snap.pending.reduce((s, o) => s + o.total, 0);
   const suppliers = new Set(snap.plan.lines.map((l) => l.distributor_name)).size;
   const hour = Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
@@ -91,6 +95,20 @@ export default async function Dashboard() {
         </div>
       </section>
 
+      {/* Approved orders that may have arrived: one tap on the Orders page adds them to stock */}
+      {toReceive.length > 0 && (
+        <Link href="/orders#receive" className="rise lift flex items-center gap-3 paper rounded-md bg-good-soft p-4 transition-transform" style={{ ["--d" as string]: "90ms" }}>
+          <span className="grid h-10 w-10 place-items-center rounded-md border-2 border-ink bg-white text-good-text">
+            <PackageCheck className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{tn(toReceive.length, "rc_bannerOne", "rc_bannerMany", L)}</span>
+            <span className="block truncate text-sm text-ink-2">{t("rc_bannerSub", L)}</span>
+          </span>
+          <ArrowRight className="h-5 w-5 text-good-text" />
+        </Link>
+      )}
+
       {/* Drafts waiting */}
       {snap.pending.length > 0 && (
         <Link href="/orders" className="rise lift flex items-center gap-3 paper rounded-md bg-warning-soft p-4 transition-transform" style={{ ["--d" as string]: "100ms" }}>
@@ -140,6 +158,9 @@ export default async function Dashboard() {
       {/* Budget */}
       <Card delay={140}>
         <BudgetMeter budget={snap.budget} pending={pendingTotal} lang={L} />
+        <div className="mt-4 border-t-2 border-dashed border-line pt-4">
+          <SalesMeter sales={sales} lang={L} />
+        </div>
         <Link href="/khata" className="well mt-3 flex items-center gap-3 rounded-md px-3 py-2.5 transition-colors hover:bg-brand-soft">
           <BookOpen className="h-4 w-4 shrink-0 text-ink-2" />
           <span className="min-w-0 flex-1 truncate text-sm">
